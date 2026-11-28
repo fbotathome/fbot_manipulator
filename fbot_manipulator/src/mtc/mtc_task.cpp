@@ -388,8 +388,10 @@ void MtcTask::createSupportSurface(const std::string& object_id)
     support_pose.position.y =
         object_pose_.position.y + sin_yaw * config_.shelf.bottom.x_offset +
         cos_yaw * config_.shelf.bottom.y_offset;
-    support_pose.position.z = object_pose_.position.z - (object_size_.z / 2.0) +
-                              config_.shelf.bottom.z_offset;
+    support_pose.position.z =
+        object_pose_.position.z - (object_size_.z / 2.0) -
+        config_.shelf.object_support_clearance - (config_.shelf.bottom.thickness / 2.0) +
+        config_.shelf.bottom.z_offset;
     support_pose.orientation.x = 0.0;
     support_pose.orientation.y = 0.0;
     support_pose.orientation.z = std::sin(config_.shelf.rotation_yaw / 2.0);
@@ -748,32 +750,29 @@ bool MtcTask::plan()
 {
     failure_reason_.clear();
 
+    const std::string start_collision = checkStartStateCollision();
+
     try
     {
-        task_.init();
+        if (!task_.plan(config_.max_solutions))
+        {
+            RCLCPP_ERROR(logger(), "[MtcTask:%s] Planning failed", task_name_.c_str());
+            task_.printState();
+            failure_reason_ = describePlanningFailure();
+            if (!start_collision.empty())
+                failure_reason_ = "start state in collision (" + oneLine(start_collision, 150) + "); " + failure_reason_;
+            RCLCPP_ERROR(logger(), "[MtcTask:%s] Planning failed: %s",
+                         task_name_.c_str(), failure_reason_.c_str());
+            return false;
+        }
     }
-    catch (mtc::InitStageException& e)
+    catch (const mtc::InitStageException& e)
     {
-        // what() is a generic sentence; streaming the exception lists each stage and its error.
         std::ostringstream details;
         details << e;
         failure_reason_ = "init failed: " + oneLine(details.str(), 400);
         RCLCPP_ERROR(logger(), "[MtcTask:%s] Init failed: %s",
                      task_name_.c_str(), details.str().c_str());
-        return false;
-    }
-
-    const std::string start_collision = checkStartStateCollision();
-
-    if (!task_.plan(config_.max_solutions))
-    {
-        RCLCPP_ERROR(logger(), "[MtcTask:%s] Planning failed", task_name_.c_str());
-        task_.printState();
-        failure_reason_ = describePlanningFailure();
-        if (!start_collision.empty())
-            failure_reason_ = "start state in collision (" + oneLine(start_collision, 150) + "); " + failure_reason_;
-        RCLCPP_ERROR(logger(), "[MtcTask:%s] Planning failed: %s",
-                     task_name_.c_str(), failure_reason_.c_str());
         return false;
     }
 
