@@ -82,7 +82,8 @@ fbot_manipulator/
 ├── config/
 │   └── xarm6/
 │       ├── manipulator_config.yaml  # Motion primitives config
-│       └── mtc_config.yaml          # MTC task config
+│       ├── mtc_config.yaml          # MTC task config
+│       └── shelf_config.yaml        # Collision shelf geometry
 └── launch/
     └── manipulator_interface.launch.py
 
@@ -163,6 +164,8 @@ manipulation_task_server:
       hand_frame: "link_tcp"
       world_frame: "world"
       surface_link: "world"
+      robot_collision_frame: "arm_mount_link"
+      robot_collision_id: "boris_robot"
       approach_min: 0.05       # meters
       approach_max: 0.15
       lift_min: 0.08
@@ -176,6 +179,22 @@ manipulation_task_server:
       pour_angle_delta: 0.785  # radians - pour rotation angle
       pour_wait_time: 2.0      # seconds - wait time during pouring
 ```
+
+### `shelf_config.yaml` (Collision Shelf Geometry)
+
+The collision surfaces created around detected objects are configured separately
+from the MTC task parameters. Values are grouped by surface (`bottom`, `top`,
+`right`, and `left`) and can be adjusted per arm type without changing code.
+The launch file loads `config/<arm_type>/shelf_config.yaml` for the
+`manipulation_task_server`.
+Set `shelf.rotation_yaw` in that file to rotate the complete shelf around the
+detected object; `1.57079633` rotates it 90 degrees counter-clockwise about Z.
+
+During each manipulation task, the task server adds the BORIS v2 base and torso
+collision boxes to the MoveIt planning scene using `link_base` (or `arm_mount_link`) as their
+reference frame. The object is removed on task completion, failure, or
+cancellation (unless `persistent_robot_collision` is enabled). The active TF/planning-scene
+setup must publish the shared reference frame.
 
 
 ## Requirements
@@ -197,7 +216,17 @@ sudo apt-get install ros-humble-moveit-core ros-humble-moveit-ros-planning ros-h
 colcon build --packages-select fbot_manipulator_msgs fbot_manipulator
 ```
 
-### Launch
+### Launch with collision surfaces
+
+```bash
+# 1. Launch MoveIt with MTC support (xArm example)
+ros2 launch xarm_moveit_config xarm6_moveit_fake.launch.py add_gripper:=true add_mtc:=true
+
+# 2. Launch fbot_manipulator nodes (in a new terminal)
+ros2 launch fbot_manipulator manipulator_interface.launch.py arm_type:=xarm6 enable_surfaces:=true
+```
+
+### Launch without collision surfaces
 
 ```bash
 # 1. Launch MoveIt with MTC support (xArm example)
