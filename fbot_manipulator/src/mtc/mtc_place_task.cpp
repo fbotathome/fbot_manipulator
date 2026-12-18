@@ -1,5 +1,7 @@
 #include "fbot_manipulator/mtc/mtc_place_task.hpp"
 
+#include <algorithm>
+
 namespace fbot_manipulator
 {
 
@@ -62,6 +64,7 @@ bool MtcPlaceTask::buildTask()
     // The object in the gripper is the one being placed, so it is allowed to touch the hand, the
     // arm and the shelf it is lowered onto. Without this the start state is already "in collision"
     // (attached object vs fingers) and the place aborts before planning.
+    mtc::Stage* allow_collision_stage = nullptr;
     {
         std::vector<std::string> held_links = task_.getRobotModel()
                                                   ->getJointModelGroup(config_.arm_group_name)
@@ -71,10 +74,24 @@ bool MtcPlaceTask::buildTask()
                                      ->getLinkModelNamesWithCollisionGeometry();
         held_links.insert(held_links.end(), hand_links.begin(), hand_links.end());
 
+        // Passive gripper links (fingers, knuckles) are not in the hand group but touch the object
+        // and the shelf too.
+        std::vector<std::string> gripper_links(hand_links.begin(), hand_links.end());
+        for (const auto& link : task_.getRobotModel()->getLinkModelNamesWithCollisionGeometry())
+            if ((link.find("finger") != std::string::npos || link.find("knuckle") != std::string::npos ||
+                 link.find("gripper") != std::string::npos) &&
+                std::find(gripper_links.begin(), gripper_links.end(), link) == gripper_links.end())
+                gripper_links.push_back(link);
+        held_links.insert(held_links.end(), gripper_links.begin(), gripper_links.end());
+
         auto stage = std::make_unique<mtc::stages::ModifyPlanningScene>("allow collision (held object)");
+        allow_collision_stage = stage.get();
         stage->allowCollisions(object_id_, held_links, true);
         for (const char* suffix : { "_support", "_support_top", "_support_right", "_support_left" })
             stage->allowCollisions(object_id_, object_id_ + suffix, true);
+        // The fingers reach below the object, so they may touch the shelf while it is lowered.
+        for (const char* suffix : { "_support", "_support_top", "_support_right", "_support_left" })
+            stage->allowCollisions(object_id_ + suffix, gripper_links, true);
         task_.add(std::move(stage));
     }
 
@@ -124,7 +141,8 @@ bool MtcPlaceTask::buildTask()
                 target.header.frame_id = config_.world_frame;
                 target.pose = place_target;
                 stage->setPose(target);
-                stage->setMonitoredStage(attach_object_stage);
+                // The IK scene must include the collision allowances above, not just the raw current state.
+                stage->setMonitoredStage(allow_collision_stage ? allow_collision_stage : attach_object_stage);
 
                 auto wrapper = std::make_unique<mtc::stages::ComputeIK>("place pose IK", std::move(stage));
                 wrapper->setMaxIKSolutions(4);

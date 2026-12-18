@@ -105,6 +105,9 @@ private:
         auto goal = goal_handle->get_goal();
         auto result = std::make_shared<ManipulationTaskAction::Result>();
         std::string object_id = goal->object_id;
+        // A place with no named object (object handed over by a person) uses a virtual one.
+        if (object_id.empty() && goal->task_type == ManipulationTaskAction::Goal::PLACE)
+            object_id = "held_object";
 
         // Add collision object from bbox
         publishFeedback(goal_handle, "Adding collision object", 0.0);
@@ -159,7 +162,16 @@ private:
         // zero-size world object with the same id, and size the shelf surface from the held box.
         geometry_msgs::msg::Vector3 object_size = goal->object_size;
         const bool is_place = goal->task_type == ManipulationTaskAction::Goal::PLACE;
-        const bool holding_object = is_place && mtc_task->getAttachedObjectSize(object_id, object_size);
+        bool holding_object = is_place && mtc_task->getAttachedObjectSize(object_id, object_size);
+        if (is_place && !holding_object)
+        {
+            // Nothing attached (no pick in this run, e.g. AskForPickUp): assume the gripper holds it.
+            if (object_size.x <= 0.0 || object_size.y <= 0.0 || object_size.z <= 0.0)
+                object_size.x = object_size.y = object_size.z = 0.06;
+            mtc_task->clearAttachedObjects();
+            mtc_task->attachHeldObject(object_id, object_size);
+            holding_object = true;
+        }
         if (holding_object && goal->object_size.x == 0.0 && goal->object_size.y == 0.0 && goal->object_size.z == 0.0)
             RCLCPP_INFO(get_logger(), "Placing held object '%s' (%.3f x %.3f x %.3f)", object_id.c_str(),
                         object_size.x, object_size.y, object_size.z);

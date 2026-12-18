@@ -1,6 +1,7 @@
 #include "fbot_manipulator/mtc/mtc_task.hpp"
 #include <moveit_msgs/msg/planning_scene.hpp>
 #include <moveit_msgs/msg/attached_collision_object.hpp>
+#include <tf2_eigen/tf2_eigen.hpp>
 
 #include <moveit/collision_detection/collision_common.h>
 #include <moveit/planning_scene/planning_scene.h>
@@ -226,6 +227,37 @@ void MtcTask::detachAndRemoveObject(const std::string& object_id)
     psi_.applyAttachedCollisionObject(detach);
 
     removeCollisionObject(object_id);
+}
+
+void MtcTask::attachHeldObject(const std::string& object_id, const geometry_msgs::msg::Vector3& size)
+{
+    moveit_msgs::msg::AttachedCollisionObject attached;
+    attached.link_name = config_.hand_frame;
+    attached.object.id = object_id;
+    attached.object.header.frame_id = config_.hand_frame;
+    attached.object.operation = moveit_msgs::msg::CollisionObject::ADD;
+    attached.object.primitives.resize(1);
+    attached.object.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
+    attached.object.primitives[0].dimensions = { size.x, size.y, size.z };
+    attached.object.pose = tf2::toMsg(config_.grasp_frame_transform);
+    // The object is clamped between the fingers: touching the whole hand/arm is expected.
+    attached.touch_links = { config_.hand_frame };
+    task_.loadRobotModel(node_);
+    if (const auto model = task_.getRobotModel())
+    {
+        for (const auto& group : { config_.hand_group_name, config_.arm_group_name })
+            if (const auto* jmg = model->getJointModelGroup(group))
+                for (const auto& link : jmg->getLinkModelNamesWithCollisionGeometry())
+                    attached.touch_links.push_back(link);
+        for (const auto& link : model->getLinkModelNamesWithCollisionGeometry())
+            if (link.find("finger") != std::string::npos || link.find("knuckle") != std::string::npos ||
+                link.find("gripper") != std::string::npos)
+                attached.touch_links.push_back(link);
+    }
+    psi_.applyAttachedCollisionObject(attached);
+
+    RCLCPP_INFO(logger(), "[MtcTask:%s] Attached virtual held object '%s' (%.3f x %.3f x %.3f) to '%s'",
+                task_name_.c_str(), object_id.c_str(), size.x, size.y, size.z, config_.hand_frame.c_str());
 }
 
 void MtcTask::clearAttachedObjects()
